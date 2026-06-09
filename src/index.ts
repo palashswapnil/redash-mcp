@@ -6,7 +6,9 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
   ListResourcesRequestSchema,
-  ReadResourceRequestSchema
+  ReadResourceRequestSchema,
+  type CallToolRequest,
+  type ReadResourceRequest
 } from "@modelcontextprotocol/sdk/types.js";
 import { z, type ZodTypeAny } from "zod";
 import * as dotenv from 'dotenv';
@@ -21,23 +23,6 @@ import { logger, LogLevel } from "./logger.js";
 
 // Load environment variables
 dotenv.config();
-
-// Create MCP server instance
-const server = new Server(
-  {
-    name: "redash-mcp",
-    version: "1.1.0"
-  },
-  {
-    capabilities: {
-      tools: {},
-      resources: {}
-    }
-  }
-);
-
-// Set up server logging
-logger.info('Starting Redash MCP server...');
 
 const emptyInputSchema = z.object({});
 
@@ -2060,7 +2045,7 @@ async function listDestinations() {
 // ----- Resources Implementation -----
 
 // List available resources
-server.setRequestHandler(ListResourcesRequestSchema, async () => {
+const listResourcesHandler = async () => {
   try {
     // List queries as resources
     const queries = await redashClient.getQueries(1, 100);
@@ -2087,10 +2072,10 @@ server.setRequestHandler(ListResourcesRequestSchema, async () => {
       resources: []
     };
   }
-});
+};
 
 // Read resource content
-server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+const readResourceHandler = async (request: ReadResourceRequest) => {
   const { uri } = request.params;
 
   try {
@@ -2138,7 +2123,7 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     console.error(`Error reading resource ${uri}:`, error);
     throw error;
   }
-});
+};
 
 const chartVisualizationSchemaDescriptions = {
   visualizationId: "ID of the visualization to update",
@@ -2468,14 +2453,14 @@ const toolDefinitions = [
 ];
 
 // ----- Register Tools -----
-server.setRequestHandler(ListToolsRequestSchema, async () => {
+const listToolsHandler = async () => {
   return {
     tools: toolDefinitions,
   };
-});
+};
 
 // Handle tool execution requests
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+const callToolHandler = async (request: CallToolRequest) => {
   const { name, arguments: args } = request.params;
 
   logger.debug(`Tool request received: ${name} with args: ${JSON.stringify(args)}`);
@@ -2810,11 +2795,32 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       ]
     };
   }
-});
+};
 
-// Start the server with stdio transport
-async function main() {
+export function createRedashMcpServer(): Server {
+  const server = new Server(
+    {
+      name: "redash-mcp",
+      version: "1.1.0"
+    },
+    {
+      capabilities: {
+        tools: {},
+        resources: {}
+      }
+    }
+  );
+
+  server.setRequestHandler(ListResourcesRequestSchema, listResourcesHandler);
+  server.setRequestHandler(ReadResourceRequestSchema, readResourceHandler);
+  server.setRequestHandler(ListToolsRequestSchema, listToolsHandler);
+  server.setRequestHandler(CallToolRequestSchema, callToolHandler);
+  return server;
+}
+
+export async function startStdioServer(): Promise<void> {
   try {
+    const server = createRedashMcpServer();
     const transport = new StdioServerTransport();
 
     logger.info("Starting Redash MCP server...");
@@ -2826,5 +2832,3 @@ async function main() {
     process.exit(1);
   }
 }
-
-main();

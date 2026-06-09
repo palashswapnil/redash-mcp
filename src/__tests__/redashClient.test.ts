@@ -3,7 +3,7 @@ process.env.REDASH_URL = 'https://redash.example.com';
 process.env.REDASH_API_KEY = 'test-api-key';
 process.env.REDASH_TIMEOUT = '30000';
 
-import { RedashClient } from '../redashClient.js';
+import { RedashClient, redashClient, runWithRedashApiKey } from '../redashClient.js';
 import axios from 'axios';
 import { jest } from '@jest/globals';
 
@@ -78,6 +78,19 @@ describe('RedashClient', () => {
       });
     });
 
+    it('should allow a request-scoped API key', () => {
+      mockedAxios.create.mockClear();
+      new RedashClient({ apiKey: 'request-api-key' });
+
+      expect(mockedAxios.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          headers: expect.objectContaining({
+            Authorization: 'Key request-api-key',
+          }),
+        })
+      );
+    });
+
     it('should parse JSON extra headers', () => {
       process.env.REDASH_EXTRA_HEADERS = '{"CF-Access-Client-Id":"test-id","CF-Access-Client-Secret":"test-secret"}';
 
@@ -119,6 +132,39 @@ describe('RedashClient', () => {
       const callArgs = mockedAxios.create.mock.calls[0]?.[0];
       expect(callArgs?.headers).toBeDefined();
       expect((callArgs?.headers as any)?.Authorization).toBe('Key test-api-key');
+    });
+  });
+
+  describe('request-scoped client', () => {
+    it('should isolate concurrent API keys', async () => {
+      mockedAxios.create.mockImplementation((config: any) => {
+        const authorization = config.headers.Authorization;
+        return {
+          defaults: { headers: config.headers },
+          get: jest.fn(async () => ({
+            data: {
+              count: 1,
+              page: 1,
+              page_size: 25,
+              results: [{ id: 1, name: authorization }],
+            },
+          })),
+        } as any;
+      });
+
+      const callWithKey = (apiKey: string, delay: number) => runWithRedashApiKey(apiKey, async () => {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const result = await redashClient.getQueries();
+        return result.results[0].name;
+      });
+
+      await expect(Promise.all([
+        callWithKey('first-key', 10),
+        callWithKey('second-key', 0),
+      ])).resolves.toEqual([
+        'Key first-key',
+        'Key second-key',
+      ]);
     });
   });
 

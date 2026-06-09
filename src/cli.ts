@@ -29,5 +29,5 @@ if (missingVars.length > 0) {
   process.exit(1);
 }
 
-// Run the MCP server
-import './index.js';
+const { startStdioServer } = await import('./index.js');
+await startStdioServer();

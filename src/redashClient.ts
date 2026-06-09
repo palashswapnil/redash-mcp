@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as dotenv from 'dotenv';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { logger } from './logger.js';
@@ -259,15 +260,20 @@ export interface RedashDestination {
   options: any;
 }
 
+export interface RedashClientOptions {
+  apiKey?: string;
+  baseUrl?: string;
+}
+
 // RedashClient class for API communication
 export class RedashClient {
   private client: AxiosInstance;
   private baseUrl: string;
   private apiKey: string;
 
-  constructor() {
-    this.baseUrl = process.env.REDASH_URL || '';
-    this.apiKey = process.env.REDASH_API_KEY || '';
+  constructor(options: RedashClientOptions = {}) {
+    this.baseUrl = options.baseUrl || process.env.REDASH_URL || '';
+    this.apiKey = options.apiKey || process.env.REDASH_API_KEY || '';
 
     if (!this.baseUrl || !this.apiKey) {
       throw new Error('REDASH_URL and REDASH_API_KEY must be provided in .env file');
@@ -1233,5 +1239,29 @@ export class RedashClient {
   }
 }
 
-// Export a singleton instance
-export const redashClient = new RedashClient();
+const requestClientStorage = new AsyncLocalStorage<RedashClient>();
+let defaultRedashClient: RedashClient | undefined;
+
+function getActiveRedashClient(): RedashClient {
+  const requestClient = requestClientStorage.getStore();
+  if (requestClient) {
+    return requestClient;
+  }
+
+  defaultRedashClient ??= new RedashClient();
+  return defaultRedashClient;
+}
+
+export function runWithRedashApiKey<T>(apiKey: string, callback: () => T): T {
+  return requestClientStorage.run(new RedashClient({ apiKey }), callback);
+}
+
+// Existing tool handlers can keep using this client while HTTP requests get
+// isolated credentials through AsyncLocalStorage.
+export const redashClient = new Proxy({} as RedashClient, {
+  get(_target, property) {
+    const client = getActiveRedashClient();
+    const value = Reflect.get(client, property);
+    return typeof value === 'function' ? value.bind(client) : value;
+  },
+});

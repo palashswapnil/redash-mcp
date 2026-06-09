@@ -28,7 +28,7 @@ Model Context Protocol (MCP) server for integrating Redash with AI assistants li
 
 ## Environment Variables
 
-The server requires the following environment variables:
+The stdio server requires the following environment variables:
 
 - `REDASH_URL`: Your Redash instance URL (e.g., https://redash.example.com)
 - `REDASH_API_KEY`: Your Redash API key
@@ -85,6 +85,60 @@ Notes:
    ```bash
    npm start
    ```
+
+## Stateless Streamable HTTP
+
+The HTTP entrypoint accepts a Redash API key as the bearer token on every MCP
+request. It creates an isolated request-scoped Redash client, so one server
+process can safely serve multiple users without keeping one child process per
+token.
+
+Only `REDASH_URL` is required at startup:
+
+```bash
+REDASH_URL=https://your-redash-instance.com \
+REDASH_MCP_HTTP_HOST=127.0.0.1 \
+REDASH_MCP_HTTP_PORT=3000 \
+npm run start:http
+```
+
+The MCP endpoint is `http://127.0.0.1:3000/mcp`. Send the caller's Redash API
+key as:
+
+```http
+Authorization: Bearer <redash-api-key>
+```
+
+Use TLS and restrict network access before exposing this endpoint. The bearer
+token grants the same Redash permissions as the underlying API key and must not
+be written to access logs.
+
+Example `mcp-remote` configuration:
+
+```json
+{
+  "mcpServers": {
+    "redash": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://redash-mcp.example.com/mcp",
+        "--header",
+        "Authorization:${AUTH_HEADER}",
+        "--transport",
+        "http-only"
+      ],
+      "env": {
+        "AUTH_HEADER": "Bearer <redash-api-key>"
+      }
+    }
+  }
+}
+```
+
+The HTTP transport is stateless and returns regular JSON responses. It does not
+keep an MCP session or a process alive per caller token.
 
 ## Usage with Claude for Desktop
 
